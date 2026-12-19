@@ -1,0 +1,6 @@
+{
+  "name": "Ритм Клавиш",
+  "description": "Вертикальная ритм-игра на 4 клавиши под ваши собственные MP3 с зажатиями и визуальными эффектами.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
