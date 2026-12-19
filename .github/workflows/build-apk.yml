@@ -1,12 +1,15 @@
-name: Build APK
+name: Release APK
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
-  build:
+  build-and-release:
     runs-on: ubuntu-latest
 
     steps:
@@ -25,8 +28,13 @@ jobs:
       - name: Accept Android SDK licenses
         run: yes | sdkmanager --licenses > /dev/null 2>&1 || true
 
-      - name: Generate debug keystore if missing
+      - name: Prepare signing keystores
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          # Debug keystore (referenced by debugConfig in build.gradle.kts)
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair -v \
               -keystore debug.keystore \
@@ -39,6 +47,27 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+          # Release keystore (use GitHub Secrets if configured, otherwise generate a fresh signing key)
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
+            echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
+          else
+            DEFAULT_PASS="RhythmPianoBuildPass123"
+            keytool -genkeypair -v \
+              -keystore my-upload-key.jks \
+              -storepass "$DEFAULT_PASS" \
+              -alias upload \
+              -keypass "$DEFAULT_PASS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Rhythm Piano,O=Local,C=US"
+            echo "STORE_PASSWORD=$DEFAULT_PASS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$DEFAULT_PASS" >> "$GITHUB_ENV"
+          fi
+          echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/my-upload-key.jks" >> "$GITHUB_ENV"
+
       - name: Ensure .env exists
         run: |
           if [ ! -f .env ]; then
@@ -50,18 +79,31 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Build Debug APK
+      - name: Build Signed Release APK
         run: |
           if [ -f ./gradlew ]; then
             chmod +x ./gradlew
-            ./gradlew :app:assembleDebug --stacktrace
+            ./gradlew :app:assembleRelease --stacktrace
           else
-            gradle :app:assembleDebug --stacktrace
+            gradle :app:assembleRelease --stacktrace
           fi
+
+      - name: Rename Release APK
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk "rhythm-piano-v1.0.${{ github.run_number }}.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: rhythm-piano-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: rhythm-piano-release-apk
+          path: rhythm-piano-v1.0.${{ github.run_number }}.apk
           retention-days: 30
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Ритм Клавиш v1.0.${{ github.run_number }}
+          body: "Готовый подписанный Release APK игры **Ритм Клавиш** — скачай файл `.apk` ниже и установи на Android."
+          make_latest: "true"
+          files: rhythm-piano-v1.0.${{ github.run_number }}.apk
